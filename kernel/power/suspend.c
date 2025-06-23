@@ -616,8 +616,8 @@ Start_fs_sync:
 		schedule_work(&sync_filesystems);
 		suspend_fs_sync_queued = true;
 	}
+Handle_completion:
 	spin_unlock(&suspend_fs_sync_lock);
-
 	/*
 	 * Completion is triggered by fs_sync finishing or a suspend abort
 	 * signal, whichever comes first
@@ -625,6 +625,12 @@ Start_fs_sync:
 	wait_for_completion(&suspend_fs_sync_complete);
 	if (pm_wakeup_pending())
 		return -EBUSY;
+	spin_lock(&suspend_fs_sync_lock);
+	if (suspend_fs_sync_queued) {
+		reinit_completion(&suspend_fs_sync_complete);
+		goto Handle_completion;
+	}
+	spin_unlock(&suspend_fs_sync_lock);
 	if (need_suspend_fs_sync_requeue)
 		goto Start_fs_sync;
 
