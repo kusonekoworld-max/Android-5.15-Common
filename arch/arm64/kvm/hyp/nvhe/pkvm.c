@@ -378,9 +378,11 @@ void pkvm_put_hyp_vcpu(struct pkvm_hyp_vcpu *hyp_vcpu)
 	/*
 	 * We don't hold the 'vm_table_lock'. Once the refcount hits
 	 * zero, VM teardown can destroy the VM's data structures and
-	 * so this must come last.
+	 * so this must come last. hyp_refcount_dec() has release
+	 * semantics and is paired with the acquire in hyp_refcount_get()
+	 * on the teardown path, so the prior stores are ordered before
+	 * the refcount reaches zero.
 	 */
-	smp_wmb();
 	hyp_refcount_dec(hyp_vm->refcount);
 }
 
