@@ -28,6 +28,25 @@ static inline s16 __ll_sc_refcount_fetch_add_16(u16 *refcount, s16 addend)
 	return new;
 }
 
+static inline s16 __ll_sc_refcount_fetch_add_release_16(u16 *refcount, s16 addend)
+{
+	u16 new;
+	u32 flag;
+
+	asm volatile(
+	"	prfm	pstl1strm, %[refcount]\n"
+	"1:	ldxrh	%w[new], %[refcount]\n"
+	"	add	%w[new], %w[new], %w[addend]\n"
+	"	stlxrh	%w[flag], %w[new], %[refcount]\n"
+	"	cbnz	%w[flag], 1b"
+	: [refcount] "+Q" (*refcount),
+	  [new] "=&r" (new),
+	  [flag] "=&r" (flag)
+	: [addend] "Ir" (addend));
+
+	return new;
+}
+
 #ifdef CONFIG_ARM64_LSE_ATOMICS
 
 static inline s16 __lse_refcount_fetch_add_16(u16 *refcount, s16 addend)
@@ -36,6 +55,19 @@ static inline s16 __lse_refcount_fetch_add_16(u16 *refcount, s16 addend)
 
 	asm volatile(__LSE_PREAMBLE
 	"	ldaddh	%w[addend], %w[old], %[refcount]"
+	: [refcount] "+Q" (*refcount),
+	  [old] "=r" (old)
+	: [addend] "r" (addend));
+
+	return old + addend;
+}
+
+static inline s16 __lse_refcount_fetch_add_release_16(u16 *refcount, s16 addend)
+{
+	s16 old;
+
+	asm volatile(__LSE_PREAMBLE
+	"	ldaddlh	%w[addend], %w[old], %[refcount]"
 	: [refcount] "+Q" (*refcount),
 	  [old] "=r" (old)
 	: [addend] "r" (addend));
@@ -63,10 +95,29 @@ static inline u64 __hyp_refcount_fetch_add(void *refcount, const size_t size,
 	return new;
 }
 
+static inline u64 __hyp_refcount_fetch_add_release(void *refcount, const size_t size,
+						   const s64 addend)
+{
+	s64 new;
+
+	switch (size) {
+	case 2:
+		new = __lse_ll_sc_body(refcount_fetch_add_release_16, refcount, addend);
+		break;
+	default:
+		BUILD_BUG_ON_MSG(1, "Unsupported refcount size");
+		unreachable();
+	}
+
+	BUG_ON(new < 0);
+	return new;
+}
+
 
 #define hyp_refcount_inc(r)	__hyp_refcount_fetch_add(&(r), sizeof(r), 1)
-#define hyp_refcount_dec(r)	__hyp_refcount_fetch_add(&(r), sizeof(r), -1)
-#define hyp_refcount_get(r)	READ_ONCE(r)
+#define hyp_refcount_dec(r)	__hyp_refcount_fetch_add_release(&(r), sizeof(r), -1)
+/* Acquire load, paired with the release in hyp_refcount_dec(). */
+#define hyp_refcount_get(r)	smp_load_acquire(&(r))
 #define hyp_refcount_set(r, v)	do {			\
 	typeof(r) *__rp = &(r);				\
 	WARN_ON(hyp_refcount_get(*__rp));		\
