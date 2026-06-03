@@ -1650,8 +1650,10 @@ bool kvm_host_ffa_handler(struct kvm_cpu_context *host_ctxt, u32 func_id)
 		ret = kvm_host_ffa_signal_availability();
 		if (!ret)
 			/*
-			 * Ensure that the write to `has_host_signalled` is visible
-			 * to other CPUs after the previous operations.
+			 * Plain access: two CPUs racing the first non-version
+			 * call can both signal, but the availability SMC is
+			 * idempotent at the SPMD boundary, so the duplicate is
+			 * harmless. This flag publishes no other state.
 			 */
 			has_host_signalled = true;
 		else if (ret == -EAGAIN || ret == -EINTR) {
